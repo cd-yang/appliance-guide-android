@@ -19,18 +19,25 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.compose.jetchat.data.Conversation
+import com.example.compose.jetchat.data.ConversationRepository
 import com.example.compose.jetchat.data.ProfileMapper
 import com.example.compose.jetchat.data.UserProfile
 import com.example.compose.jetchat.data.UserProfileRepository
 import com.example.compose.jetchat.profile.ProfileScreenState
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 class DrawerViewModel : ViewModel() {
 
-    private val repository = UserProfileRepository(FirebaseFirestore.getInstance())
+    private val firestore = FirebaseFirestore.getInstance()
     private val auth = FirebaseAuth.getInstance()
+    private val repository = UserProfileRepository(firestore)
+    private val conversationRepository = ConversationRepository(firestore, auth)
 
     private val _currentUserProfile = MutableLiveData<ProfileScreenState?>()
     val currentUserProfile: LiveData<ProfileScreenState?> = _currentUserProfile
@@ -38,8 +45,16 @@ class DrawerViewModel : ViewModel() {
     private val _isLoading = MutableLiveData<Boolean>()
     val isLoading: LiveData<Boolean> = _isLoading
 
+    private val _conversations = MutableStateFlow<List<Conversation>>(emptyList())
+    val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()
+
+    private val _isCreatingConversation = MutableStateFlow(false)
+    val isCreatingConversation: StateFlow<Boolean> = _isCreatingConversation.asStateFlow()
+
     init {
         loadCurrentUserProfile()
+        loadConversations()
+        observeConversations()
     }
 
     private fun loadCurrentUserProfile() {
@@ -81,5 +96,71 @@ class DrawerViewModel : ViewModel() {
 
     fun refreshCurrentUserProfile() {
         loadCurrentUserProfile()
+    }
+
+    private fun loadConversations() {
+        viewModelScope.launch {
+            try {
+                val conversations = conversationRepository.getUserConversations()
+
+                // If user has no conversations, create a default one
+                if (conversations.isEmpty() && auth.currentUser != null) {
+                    val defaultConversationId =
+                            conversationRepository.createConversation(
+                                    title = "Welcome to Jetchat"
+                            )
+
+                    if (defaultConversationId != null) {
+                        // Send a welcome message from AI assistant
+                        conversationRepository.sendMessage(
+                                conversationId = defaultConversationId,
+                                content =
+                                        "Welcome to Jetchat! This is your first conversation. You can create new conversations using the + button above.",
+                                role = "assistant"
+                        )
+
+                        // Reload conversations after creating default one
+                        val updatedConversations = conversationRepository.getUserConversations()
+                        _conversations.value = updatedConversations
+                    } else {
+                        _conversations.value = emptyList()
+                    }
+                } else {
+                    _conversations.value = conversations
+                }
+            } catch (e: Exception) {
+                // Handle error
+                _conversations.value = emptyList()
+            }
+        }
+    }
+
+    private fun observeConversations() {
+        viewModelScope.launch {
+            conversationRepository.listenToUserConversations().collect { conversations ->
+                _conversations.value = conversations
+            }
+        }
+    }
+
+    fun createNewConversation(title: String, onSuccess: (String?) -> Unit) {
+        viewModelScope.launch {
+            _isCreatingConversation.value = true
+            try {
+                val conversationId =
+                        conversationRepository.createConversation(title = title)
+                onSuccess(conversationId)
+                // Reload conversations after creating new one
+                loadConversations()
+            } catch (e: Exception) {
+                onSuccess(null)
+            } finally {
+                _isCreatingConversation.value = false
+            }
+        }
+    }
+
+    fun refreshConversations() {
+        loadConversations()
     }
 }

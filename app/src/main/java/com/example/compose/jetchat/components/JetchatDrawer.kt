@@ -39,15 +39,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment.Companion.CenterStart
 import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.Modifier
@@ -60,6 +68,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.compose.jetchat.R
 import com.example.compose.jetchat.theme.JetchatTheme
@@ -74,6 +83,10 @@ fun JetchatDrawerContent(
     val drawerViewModel: DrawerViewModel = viewModel()
     val currentUserProfile by drawerViewModel.currentUserProfile.observeAsState()
     val isLoading by drawerViewModel.isLoading.observeAsState(false)
+    val conversations by drawerViewModel.conversations.collectAsStateWithLifecycle()
+    val isCreatingConversation by
+            drawerViewModel.isCreatingConversation.collectAsStateWithLifecycle()
+    var showNewConversationDialog by remember { mutableStateOf(false) }
 
     // Use windowInsetsTopHeight() to add a spacer which pushes the drawer content
     // below the status bar (y-axis)
@@ -81,9 +94,57 @@ fun JetchatDrawerContent(
         Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
         DrawerHeader()
         DividerItem()
-        DrawerItemHeader("Chats")
-        ChatItem("composers", selectedMenu == "composers") { onChatClicked("composers") }
-        ChatItem("droidcon-nyc", selectedMenu == "droidcon-nyc") { onChatClicked("droidcon-nyc") }
+
+        // Chats section with New Conversation button
+        Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+                verticalAlignment = CenterVertically
+        ) {
+            Text(
+                    "Chats",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f).padding(vertical = 16.dp)
+            )
+            Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "New Conversation",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp).clickable { showNewConversationDialog = true }
+            )
+        }
+
+        // Display conversations from Firestore
+        if (conversations.isEmpty()) {
+            // Show placeholder when no conversations
+            Box(
+                    modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 28.dp),
+                    contentAlignment = androidx.compose.ui.Alignment.Center
+            ) {
+                Text(
+                        "No conversations yet",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            conversations.forEach { conversation ->
+                ChatItem(text = conversation.title, selected = selectedMenu == conversation.id) {
+                    onChatClicked(conversation.id)
+                }
+            }
+        }
+
+        // // Keep hardcoded items as fallback
+        // if (conversations.none { it.id == "composers" }) {
+        //     ChatItem("composers", selectedMenu == "composers") { onChatClicked("composers") }
+        // }
+        // if (conversations.none { it.id == "droidcon-nyc" }) {
+        //     ChatItem("droidcon-nyc", selectedMenu == "droidcon-nyc") {
+        //         onChatClicked("droidcon-nyc")
+        //     }
+        // }
+
         DividerItem(modifier = Modifier.padding(horizontal = 28.dp))
         // DrawerItemHeader("Profiles")
 
@@ -122,6 +183,22 @@ fun JetchatDrawerContent(
             DrawerItemHeader("Settings")
             WidgetDiscoverability()
         }
+    }
+
+    // New Conversation Dialog
+    if (showNewConversationDialog) {
+        NewConversationDialog(
+                onDismiss = { showNewConversationDialog = false },
+                onConfirm = { title ->
+                    drawerViewModel.createNewConversation(title) { conversationId ->
+                        if (conversationId != null) {
+                            showNewConversationDialog = false
+                            onChatClicked(conversationId)
+                        }
+                    }
+                },
+                isCreating = isCreatingConversation
+        )
     }
 }
 
@@ -267,6 +344,59 @@ fun DividerItem(modifier: Modifier = Modifier) {
     HorizontalDivider(
             modifier = modifier,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+    )
+}
+
+@Composable
+private fun NewConversationDialog(
+        onDismiss: () -> Unit,
+        onConfirm: (String) -> Unit,
+        isCreating: Boolean
+) {
+    var conversationTitle by remember { mutableStateOf("") }
+
+    AlertDialog(
+            onDismissRequest = { if (!isCreating) onDismiss() },
+            title = { Text("New Conversation") },
+            text = {
+                Column {
+                    Text(
+                            "Enter a title for the new conversation",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(bottom = 16.dp)
+                    )
+                    OutlinedTextField(
+                            value = conversationTitle,
+                            onValueChange = { conversationTitle = it },
+                            label = { Text("Title") },
+                            singleLine = true,
+                            enabled = !isCreating,
+                            modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                        onClick = {
+                            if (conversationTitle.isNotBlank()) {
+                                onConfirm(conversationTitle)
+                            }
+                        },
+                        enabled = conversationTitle.isNotBlank() && !isCreating
+                ) {
+                    if (isCreating) {
+                        CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Create")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss, enabled = !isCreating) { Text("Cancel") }
+            }
     )
 }
 

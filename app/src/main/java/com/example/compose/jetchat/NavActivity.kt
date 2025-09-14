@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.fragment.NavHostFragment
 import com.example.compose.jetchat.auth.AuthScreen
+import com.example.compose.jetchat.components.DrawerViewModel
 import com.example.compose.jetchat.components.JetchatDrawer
 import com.example.compose.jetchat.databinding.ContentMainBinding
 import kotlinx.coroutines.launch
@@ -64,7 +65,26 @@ class NavActivity : AppCompatActivity() {
                             val drawerOpen by
                                     viewModel.drawerShouldBeOpened.collectAsStateWithLifecycle()
 
-                            var selectedMenu by remember { mutableStateOf("composers") }
+                            val drawerViewModel: DrawerViewModel =
+                                    androidx.lifecycle.viewmodel.compose.viewModel()
+                            val conversations by
+                                    drawerViewModel.conversations.collectAsStateWithLifecycle()
+                            var selectedMenu by
+                                    remember(conversations) {
+                                        mutableStateOf(
+                                                conversations.firstOrNull()?.id ?: "composers"
+                                        )
+                                    }
+
+                            // Navigate to first conversation on app start
+                            LaunchedEffect(conversations) {
+                                if (conversations.isNotEmpty() && selectedMenu.isEmpty()) {
+                                    val firstConversationId = conversations.first().id
+                                    val bundle = bundleOf("conversationId" to firstConversationId)
+                                    findNavController().navigate(R.id.nav_home, bundle)
+                                    selectedMenu = firstConversationId
+                                }
+                            }
                             if (drawerOpen) {
                                 // Open drawer and reset state in VM.
                                 LaunchedEffect(Unit) {
@@ -83,10 +103,11 @@ class NavActivity : AppCompatActivity() {
                             JetchatDrawer(
                                     drawerState = drawerState,
                                     selectedMenu = selectedMenu,
-                                    onChatClicked = {
-                                        findNavController().popBackStack(R.id.nav_home, false)
+                                    onChatClicked = { conversationId ->
+                                        val bundle = bundleOf("conversationId" to conversationId)
+                                        findNavController().navigate(R.id.nav_home, bundle)
                                         scope.launch { drawerState.close() }
-                                        selectedMenu = it
+                                        selectedMenu = conversationId
                                     },
                                     onProfileClicked = {
                                         val bundle = bundleOf("userId" to it)
